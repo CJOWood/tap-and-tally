@@ -16,7 +16,10 @@
 
   const id = $props.id();
   const months = Array.from({ length: 12 }, (_, month) =>
-    new Date(2024, month, 1).toLocaleDateString(undefined, { month: "long" }),
+    new Date(2024, month, 1).toLocaleDateString(undefined, {
+      calendar: "gregory",
+      month: "long",
+    }),
   );
   const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const available = $derived(new Set(availableDates));
@@ -24,7 +27,7 @@
     ...new Set(availableDates.map((day) => Number(day.slice(0, 4)))),
   ]);
   const availableMonths = $derived([
-    ...new Set(availableDates.map((day) => day.slice(0, 7))),
+    ...new Set(availableDates.map(monthKey)),
   ]);
   let popup: HTMLElement;
   let trigger: HTMLButtonElement;
@@ -33,10 +36,10 @@
   const year = $derived(focused.getFullYear());
   const month = $derived(focused.getMonth());
   const monthIndex = $derived(
-    availableMonths.indexOf(dayKey(focused).slice(0, 7)),
+    availableMonths.indexOf(monthKey(dayKey(focused))),
   );
   const first = $derived(calendarDate(year, month, 1));
-  const offset = $derived((first.getDay() + 6) % 7);
+  const offset = $derived(weekdayOffset(first));
   const days = $derived(
     Array.from(
       { length: calendarDate(year, month + 1, 0).getDate() },
@@ -54,13 +57,24 @@
     return date;
   }
 
-  async function focusDay(date: Date, backwards = false) {
+  function monthKey(day: string) {
+    return day.slice(0, 7);
+  }
+
+  function weekdayOffset(date: Date) {
+    return (date.getDay() + 6) % 7;
+  }
+
+  function focusDay(date: Date, backwards = false) {
     const key = dayKey(date);
     const next = backwards
       ? (availableDates.findLast((day) => day <= key) ?? availableDates[0])
       : (availableDates.find((day) => day >= key) ?? availableDates.at(-1));
-    if (!next) return;
-    focused = new Date(next + "T12:00:00");
+    if (next) void focusDate(next);
+  }
+
+  async function focusDate(key: string) {
+    focused = new Date(key + "T12:00:00");
     await tick();
     if (popup?.matches(":popover-open")) {
       popup.querySelector<HTMLButtonElement>('[data-day][tabindex="0"]')?.focus();
@@ -78,7 +92,7 @@
       applied && available.has(applied.start)
         ? applied.start
         : availableDates.at(-1);
-    if (start) void focusDay(new Date(start + "T12:00:00"));
+    if (start) void focusDate(start);
   }
 
   function closeCalendar() {
@@ -101,9 +115,9 @@
   }
 
   function changeMonth(targetYear: number, targetMonth: number) {
-    const prefix = dayKey(calendarDate(targetYear, targetMonth, 1)).slice(0, 7);
+    const prefix = monthKey(dayKey(calendarDate(targetYear, targetMonth, 1)));
     const next =
-      availableDates.find((day) => day.startsWith(prefix)) ??
+      availableDates.find((day) => monthKey(day) === prefix) ??
       availableDates.find((day) => Number(day.slice(0, 4)) === targetYear);
     if (next) focused = new Date(next + "T12:00:00");
   }
@@ -120,19 +134,28 @@
       ArrowRight: 1,
       ArrowUp: -7,
       ArrowDown: 7,
-      Home: -((date.getDay() + 6) % 7),
-      End: 6 - ((date.getDay() + 6) % 7),
     };
-    if (event.key === "PageUp" || event.key === "PageDown") {
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const monday = date.getDate() - weekdayOffset(date);
+      const start = dayKey(calendarDate(year, month, monday));
+      const end = dayKey(calendarDate(year, month, monday + 6));
+      const inWeek = (day: string) => day >= start && day <= end;
+      const next =
+        event.key === "Home"
+          ? availableDates.find(inWeek)
+          : availableDates.findLast(inWeek);
+      if (next) void focusDate(next);
+    } else if (event.key === "PageUp" || event.key === "PageDown") {
       event.preventDefault();
       const step = event.key === "PageUp" ? -1 : 1;
       if (event.shiftKey)
         changeMonth(years[years.indexOf(year) + step] ?? year, month);
       else stepMonth(step);
-      void focusDay(focused);
+      focusDay(focused);
     } else if (Object.hasOwn(offsets, event.key)) {
       event.preventDefault();
-      void focusDay(
+      focusDay(
         calendarDate(year, month, date.getDate() + offsets[event.key]),
         offsets[event.key] < 0,
       );
@@ -181,7 +204,7 @@
         {#each months as label, index}<option
             value={index}
             disabled={!availableMonths.includes(
-              `${year.toString().padStart(4, "0")}-${String(index + 1).padStart(2, "0")}`,
+              monthKey(dayKey(calendarDate(year, index, 1))),
             )}
           >
             {label}
@@ -223,7 +246,10 @@
           style:grid-column-start={date.getDate() === 1
             ? offset + 1
             : undefined}
-          aria-label={date.toLocaleDateString(undefined, { dateStyle: "full" })}
+          aria-label={date.toLocaleDateString(undefined, {
+            calendar: "gregory",
+            dateStyle: "full",
+          })}
           aria-pressed={draft
             ? key === draft
             : !!applied && key >= applied.start && key <= applied.end}
